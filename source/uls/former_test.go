@@ -11,14 +11,14 @@ import (
 )
 
 func hdLine(id, call, status string) string {
-	return fmt.Sprintf("HD|%s|||%s|%s|HA|01/01/2020", id, call, status) + strings.Repeat("|", 40) + "\n"
+	return fmt.Sprintf("HD|%s|||%s|%s|HA|grant%s", id, call, status, id) + strings.Repeat("|", 40) + "\n"
 }
 
 func enLine(id, call, frn, applicantType string) string {
 	return fmt.Sprintf("EN|%s|||%s|L|||||||||||||||||%s|%s||||||\n", id, call, frn, applicantType)
 }
 
-func TestFindFormerCalls(t *testing.T) {
+func TestFormerCalls(t *testing.T) {
 	type lic struct{ id, call, status, frn, applicantType string }
 	tests := []struct {
 		name     string
@@ -44,10 +44,11 @@ func TestFindFormerCalls(t *testing.T) {
 			}
 			// Map iteration order varies, so repeat to catch unstable results
 			for range 20 {
-				got, err := findFormerCalls(strings.NewReader(hd.String()), strings.NewReader(en.String()))
+				licenses, err := readLicenses(strings.NewReader(hd.String()), strings.NewReader(en.String()))
 				if err != nil {
 					t.Fatal(err)
 				}
+				got := licenses.formerCalls()
 				if !maps.Equal(got, tt.want) {
 					t.Fatalf("got %v, want %v", got, tt.want)
 				}
@@ -56,14 +57,25 @@ func TestFindFormerCalls(t *testing.T) {
 	}
 }
 
-func TestProcessMarksFormerCalls(t *testing.T) {
+// amLine puts the license ID in the class field, to show which one was used.
+func amLine(id, call string) string {
+	return fmt.Sprintf("AM|%s|||%s|class%s||||||||||||\n", id, call, id)
+}
+
+func TestProcess(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir("l_amat", 0755); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{
-		"HD.dat": hdLine("1", "KO4JZT", "C") + hdLine("2", "WW0CJ", "A"),
-		"EN.dat": enLine("1", "KO4JZT", "F1", "I") + enLine("2", "WW0CJ", "F1", "I"),
+		"HD.dat": hdLine("1", "KO4JZT", "C") + hdLine("2", "WW0CJ", "A") +
+			hdLine("11", "K1AA", "A") + hdLine("10", "K1AA", "E") +
+			hdLine("9", "K1BB", "E") + hdLine("10000", "K1BB", "C") + hdLine("20", "K1BB", "E"),
+		"EN.dat": enLine("1", "KO4JZT", "F1", "I") + enLine("2", "WW0CJ", "F1", "I") +
+			enLine("11", "K1AA", "F11", "I") + enLine("10", "K1AA", "F10", "I") +
+			enLine("10000", "K1BB", "F10000", "I") + enLine("9", "K1BB", "F9", "I") + enLine("20", "K1BB", "F20", "I"),
+		"AM.dat": amLine("11", "K1AA") + amLine("10", "K1AA") +
+			amLine("9", "K1BB") + amLine("10000", "K1BB") + amLine("20", "K1BB"),
 	} {
 		if err := os.WriteFile("l_amat/"+name, []byte(content), 0644); err != nil {
 			t.Fatal(err)
@@ -78,5 +90,16 @@ func TestProcessMarksFormerCalls(t *testing.T) {
 	}
 	if got := calls["WW0CJ"].CurrentCallsign; got != "" {
 		t.Errorf("WW0CJ has current callsign %q, want none", got)
+	}
+
+	// All fields must come from one license, wherever its records are in the files
+	for call, id := range map[string]string{
+		"K1AA": "11",    // active, listed before an expired one
+		"K1BB": "10000", // none active, so the newest
+	} {
+		got := calls[call]
+		if got.LicenseKey != id || got.FRN != "F"+id || got.Class != "class"+id || got.Grant != "grant"+id {
+			t.Errorf("%s = %+v, want everything from license %s", call, got, id)
+		}
 	}
 }

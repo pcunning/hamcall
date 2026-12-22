@@ -324,14 +324,15 @@ func dailyFilesContainEssentialData(dir string) bool {
 }
 
 func Process(calls *map[string]data.HamCall) {
-	ProcessAM(calls)
-	ProcessEN(calls)
-	ProcessHD(calls)
-	MarkFormerCalls(calls)
+	licenses := loadLicenses()
+	ProcessAM(calls, licenses)
+	ProcessEN(calls, licenses)
+	ProcessHD(calls, licenses)
+	markFormerCalls(calls, licenses)
 	LoadFileNumbers(calls)
 }
 
-func ProcessAM(calls *map[string]data.HamCall) {
+func ProcessAM(calls *map[string]data.HamCall, licenses licenseSet) {
 	start := time.Now()
 	fmt.Print("processing AM")
 
@@ -356,6 +357,9 @@ func ProcessAM(calls *map[string]data.HamCall) {
 		}
 
 		call := record[4]
+		if licenses.skip(record[1], call) {
+			continue
+		}
 		item, c := (*calls)[call]
 		if c {
 			item.Callsign = record[4]
@@ -371,7 +375,7 @@ func ProcessAM(calls *map[string]data.HamCall) {
 	fmt.Printf(" ... %s\n", time.Since(start).String())
 }
 
-func ProcessEN(calls *map[string]data.HamCall) {
+func ProcessEN(calls *map[string]data.HamCall, licenses licenseSet) {
 	start := time.Now()
 	fmt.Print("processing EN")
 
@@ -401,6 +405,9 @@ func ProcessEN(calls *map[string]data.HamCall) {
 		}
 
 		call := record[4]
+		if licenses.skip(record[1], call) {
+			continue
+		}
 		item, c := (*calls)[call]
 		if c {
 			item.Callsign = record[4]
@@ -437,7 +444,7 @@ func ProcessEN(calls *map[string]data.HamCall) {
 	fmt.Printf(" ... %s\n", time.Since(start).String())
 }
 
-func ProcessHD(calls *map[string]data.HamCall) {
+func ProcessHD(calls *map[string]data.HamCall, licenses licenseSet) {
 	start := time.Now()
 	fmt.Print("processing HD")
 
@@ -462,6 +469,9 @@ func ProcessHD(calls *map[string]data.HamCall) {
 		}
 
 		call := record[4]
+		if licenses.skip(record[1], call) {
+			continue
+		}
 		item, c := (*calls)[call]
 		if c {
 			item.Callsign = record[4]
