@@ -18,13 +18,34 @@ import (
 func Download(wg *sync.WaitGroup) error {
 	defer wg.Done()
 
-	// Daily files for future reference
-	// https: //data.fcc.gov/download/pub/uls/daily/a_am_sun.zip
-	// https: //data.fcc.gov/download/pub/uls/daily/l_am_sun.zip
+	// Check the ULS processing mode
+	ulsMode := os.Getenv("ULS_MODE")
 
-	wg.Add(2)
-	go DownloadLicenses(wg)
-	go DownloadApplications(wg)
+	switch ulsMode {
+	case "partial":
+		wg.Add(2)
+		go DownloadDailyLicenses(wg)
+		go DownloadDailyApplications(wg)
+	case "full":
+		// First download weekly files, then daily files to avoid overwriting merged data
+		weeklyWg := &sync.WaitGroup{}
+		weeklyWg.Add(2)
+		go DownloadLicenses(weeklyWg)
+		go DownloadApplications(weeklyWg)
+
+		// Wait for weekly downloads to complete before starting daily downloads
+		weeklyWg.Wait()
+
+		// Now download and merge daily files
+		wg.Add(2)
+		go DownloadDailyLicenses(wg)
+		go DownloadDailyApplications(wg)
+	default:
+		// Default to weekly processing
+		wg.Add(2)
+		go DownloadLicenses(wg)
+		go DownloadApplications(wg)
+	}
 
 	return nil
 }
@@ -69,14 +90,245 @@ func DownloadApplications(wg *sync.WaitGroup) error {
 	return nil
 }
 
-func Process(calls *map[string]data.HamCall) *data.CallRedirections {
-	redirections := data.NewCallRedirections()
+// getPreviousBusinessDay returns the day code for the most recent business day with daily files
+// Daily files are published the day after, so Monday's file is available on Tuesday after noon
+func getPreviousBusinessDay() string {
+	now := time.Now()
+
+	// Get yesterday's day
+	yesterday := now.AddDate(0, 0, -1)
+	dayOfWeek := yesterday.Weekday()
+
+	// Handle weekends - if yesterday was Sunday or Saturday, get Friday
+	switch dayOfWeek {
+	case time.Sunday:
+		// Yesterday was Sunday, get Friday's file (2 days back)
+		yesterday = yesterday.AddDate(0, 0, -2)
+	case time.Saturday:
+		// Yesterday was Saturday, get Friday's file (1 day back)
+		yesterday = yesterday.AddDate(0, 0, -1)
+	}
+
+	// Convert to 3-letter lowercase day code
+	day := yesterday.Format("Mon")
+	return strings.ToLower(day[:3])
+}
+
+// getAllDailysSinceWeekly returns all day codes for daily files since the last weekly
+// Weekly files are published on Sunday, so get Monday through the previous business day
+func getAllDailysSinceWeekly() []string {
+	var days []string
+	now := time.Now()
+
+	// Find the most recent Sunday (when weekly was published)
+	daysBack := int(now.Weekday())
+	if daysBack == 0 {
+		daysBack = 7 // If today is Sunday, go back to previous Sunday
+	}
+	lastSunday := now.AddDate(0, 0, -daysBack)
+
+	// Collect all business days from Monday after last Sunday to yesterday
+	for d := lastSunday.AddDate(0, 0, 1); d.Before(now); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
+			dayStr := d.Format("Mon")
+			days = append(days, strings.ToLower(dayStr[:3]))
+		}
+	}
+
+	return days
+}
+func DownloadDailyLicenses(wg *sync.WaitGroup) error {
+	defer wg.Done()
+
+	ulsMode := os.Getenv("ULS_MODE")
+	var daysToDownload []string
+
+	if ulsMode == "full" {
+		fmt.Println("Downloading ULS Daily License data (full mode - all dailies since weekly)")
+		daysToDownload = getAllDailysSinceWeekly()
+		if len(daysToDownload) == 0 {
+			fmt.Println("No daily files to download in full mode")
+			return nil
+		}
+	} else {
+		fmt.Println("Downloading ULS Daily License data (partial mode)")
+		day := getPreviousBusinessDay()
+		daysToDownload = []string{day}
+	}
+
+	for _, day := range daysToDownload {
+		dailyUrl := fmt.Sprintf("ftp://wirelessftp.fcc.gov:21/pub/uls/daily/l_am_%s.zip", day)
+		dailyFileName := fmt.Sprintf("l_am_%s.zip", day)
+
+		fmt.Printf("Downloading daily license file for %s...\n", day)
+		err := downloader.FetchFtp(dailyFileName, dailyUrl)
+		if err != nil {
+			fmt.Printf("Failed to download daily license file for %s, skipping: %v\n", day, err)
+			continue
+		}
+
+		// For full mode, extract to separate directory per day, then merge
+		extractDir := "l_amat"
+		if ulsMode == "full" {
+			extractDir = fmt.Sprintf("l_amat_daily_%s", day)
+		}
+
+		files, err := downloader.Unzip(dailyFileName, extractDir)
+		if err != nil {
+			fmt.Printf("Failed to unzip daily license file for %s, skipping: %v\n", day, err)
+			continue
+		}
+
+		fmt.Printf("Daily License files for %s unzipped:\n%s\n", day, strings.Join(files, "\n"))
+	}
+
+	// For partial mode, check if daily files contain essential data and fallback if needed
+	if ulsMode == "partial" {
+		if !dailyFilesContainEssentialData("l_amat") {
+			fmt.Println("Daily files missing essential data, downloading weekly files...")
+			wg.Add(1)
+			return DownloadLicenses(wg)
+		}
+	}
+
+	// For full mode, merge all daily files with the weekly files
+	if ulsMode == "full" {
+		err := mergeDailyFiles("l_amat", daysToDownload, "license")
+		if err != nil {
+			fmt.Printf("Failed to merge daily license files: %v\n", err)
+		}
+	}
+
+	return nil
+}
+
+func DownloadDailyApplications(wg *sync.WaitGroup) error {
+	defer wg.Done()
+
+	ulsMode := os.Getenv("ULS_MODE")
+	var daysToDownload []string
+
+	if ulsMode == "full" {
+		fmt.Println("Downloading ULS Daily Application data (full mode - all dailies since weekly)")
+		daysToDownload = getAllDailysSinceWeekly()
+		if len(daysToDownload) == 0 {
+			fmt.Println("No daily application files to download in full mode")
+			return nil
+		}
+	} else {
+		fmt.Println("Downloading ULS Daily Application data (partial mode)")
+		day := getPreviousBusinessDay()
+		daysToDownload = []string{day}
+	}
+
+	for _, day := range daysToDownload {
+		dailyUrl := fmt.Sprintf("ftp://wirelessftp.fcc.gov:21/pub/uls/daily/a_am_%s.zip", day)
+		dailyFileName := fmt.Sprintf("a_am_%s.zip", day)
+
+		fmt.Printf("Downloading daily application file for %s...\n", day)
+		err := downloader.FetchFtp(dailyFileName, dailyUrl)
+		if err != nil {
+			fmt.Printf("Failed to download daily application file for %s, skipping: %v\n", day, err)
+			continue
+		}
+
+		// For full mode, extract to separate directory per day, then merge
+		extractDir := "a_amat"
+		if ulsMode == "full" {
+			extractDir = fmt.Sprintf("a_amat_daily_%s", day)
+		}
+
+		files, err := downloader.Unzip(dailyFileName, extractDir)
+		if err != nil {
+			fmt.Printf("Failed to unzip daily application file for %s, skipping: %v\n", day, err)
+			continue
+		}
+
+		fmt.Printf("Daily Application files for %s unzipped:\n%s\n", day, strings.Join(files, "\n"))
+	}
+
+	// For full mode, merge all daily files with the weekly files
+	if ulsMode == "full" {
+		err := mergeDailyFiles("a_amat", daysToDownload, "application")
+		if err != nil {
+			fmt.Printf("Failed to merge daily application files: %v\n", err)
+		}
+	}
+
+	return nil
+}
+
+// mergeDailyFiles merges daily files with weekly files in full mode
+func mergeDailyFiles(baseDir string, days []string, fileType string) error {
+	essentialFiles := []string{"AM.dat", "EN.dat", "HD.dat"}
+	if fileType == "application" {
+		essentialFiles = []string{"EN.dat", "HS.dat"}
+	}
+
+	for _, filename := range essentialFiles {
+		baseFile := baseDir + "/" + filename
+
+		// Open base file for appending
+		baseFileHandle, err := os.OpenFile(baseFile, os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			fmt.Printf("Warning: Could not open base file %s for appending: %v\n", baseFile, err)
+			continue
+		}
+		defer baseFileHandle.Close()
+
+		// Append each daily file
+		for _, day := range days {
+			dailyFile := fmt.Sprintf("%s_daily_%s/%s", baseDir, day, filename)
+
+			dailyFileHandle, err := os.Open(dailyFile)
+			if err != nil {
+				fmt.Printf("Warning: Could not open daily file %s: %v\n", dailyFile, err)
+				continue
+			}
+
+			// Copy daily file content to base file
+			_, err = io.Copy(baseFileHandle, dailyFileHandle)
+			dailyFileHandle.Close()
+
+			if err != nil {
+				fmt.Printf("Warning: Could not merge daily file %s: %v\n", dailyFile, err)
+			} else {
+				fmt.Printf("Merged daily file %s into %s\n", dailyFile, baseFile)
+			}
+		}
+	}
+
+	return nil
+}
+
+func dailyFilesContainEssentialData(dir string) bool {
+	// Check if essential files exist and have content
+	essentialFiles := []string{"AM.dat", "EN.dat", "HD.dat"}
+
+	for _, filename := range essentialFiles {
+		filepath := dir + "/" + filename
+		if _, err := os.Stat(filepath); os.IsNotExist(err) {
+			fmt.Printf("Essential file %s missing from daily download\n", filename)
+			return false
+		}
+
+		// Check if file has content
+		info, err := os.Stat(filepath)
+		if err != nil || info.Size() == 0 {
+			fmt.Printf("Essential file %s is empty or unreadable\n", filename)
+			return false
+		}
+	}
+
+	return true
+}
+
+func Process(calls *map[string]data.HamCall) {
 	ProcessAM(calls)
 	ProcessEN(calls)
 	ProcessHD(calls)
+	MarkFormerCalls(calls)
 	LoadFileNumbers(calls)
-	BuildCallRedirections(calls, redirections)
-	return redirections
 }
 
 func ProcessAM(calls *map[string]data.HamCall) {
@@ -302,68 +554,4 @@ func LoadFileNumbers(calls *map[string]data.HamCall) {
 
 	fmt.Printf(" ... %s\n", time.Since(start).String())
 
-}
-
-// BuildCallRedirections creates mappings from former callsigns to current callsigns
-func BuildCallRedirections(calls *map[string]data.HamCall, redirections *data.CallRedirections) {
-	start := time.Now()
-	fmt.Print("building call redirections")
-
-	// Build FRN to callsign mapping
-	frnToCallsigns := make(map[string][]string)
-
-	// Group callsigns by FRN
-	for callsign, hamCall := range *calls {
-		if hamCall.FRN != "" {
-			frnToCallsigns[hamCall.FRN] = append(frnToCallsigns[hamCall.FRN], callsign)
-		}
-	}
-
-	// Helper function to parse MM/DD/YYYY date format for comparison
-	parseDate := func(dateStr string) time.Time {
-		if dateStr == "" {
-			return time.Time{}
-		}
-		// Try MM/DD/YYYY format first
-		if t, err := time.Parse("01/02/2006", dateStr); err == nil {
-			return t
-		}
-		// Try MM/DD/YY format
-		if t, err := time.Parse("01/02/06", dateStr); err == nil {
-			return t
-		}
-		// Return zero time if parsing fails
-		return time.Time{}
-	}
-
-	// For each FRN that has multiple callsigns, determine current vs former
-	for frn, callsigns := range frnToCallsigns {
-		if len(callsigns) > 1 {
-			// Find the callsign with the most recent grant date
-			var currentCall string
-			var mostRecentGrant time.Time
-
-			for _, callsign := range callsigns {
-				grant := parseDate((*calls)[callsign].Grant)
-				if grant.After(mostRecentGrant) {
-					mostRecentGrant = grant
-					currentCall = callsign
-				}
-			}
-
-			if currentCall != "" {
-				// Map this FRN to its current callsign
-				redirections.FRNToCurrentCall[frn] = currentCall
-
-				// Map all other callsigns for this FRN as former callsigns
-				for _, callsign := range callsigns {
-					if callsign != currentCall {
-						redirections.FormerCallToFRN[callsign] = frn
-					}
-				}
-			}
-		}
-	}
-
-	fmt.Printf(" ... %s (found %d former calls)\n", time.Since(start).String(), len(redirections.FormerCallToFRN))
 }

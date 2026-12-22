@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"sync"
 	"time"
@@ -13,17 +12,25 @@ import (
 	"github.com/pcunning/hamcall/downloader"
 )
 
-func Download(wg *sync.WaitGroup) error {
+// minRows is roughly half of the ~239,000 rows published in December 2026.
+const minRows = 100000
+
+func Download(wg *sync.WaitGroup, backup *downloader.BackupDownloader) error {
 	defer wg.Done()
 	fmt.Println("Downloading lotw data")
-	err := downloader.FetchHttp("lotw.csv", "https://lotw.arrl.org/lotw-user-activity.csv")
+
+	err := downloader.FetchWithBackup("lotw.csv", "https://lotw.arrl.org/lotw-user-activity.csv", "lotw.csv", validate, backup)
 	if err != nil {
-		log.Fatalf("Error downloading LOTW data: %v", err)
+		return fmt.Errorf("LOTW: %w", err)
 	}
 	return nil
 }
 
-func Process(calls *map[string]data.HamCall) {
+func validate(path string) error {
+	return downloader.ValidateCSV(path, ',', 3, minRows)
+}
+
+func Process(calls *map[string]data.HamCall, partialMode bool) {
 	start := time.Now()
 	fmt.Print("processing LOTW")
 
@@ -49,16 +56,19 @@ func Process(calls *map[string]data.HamCall) {
 		call := record[0]
 		item, c := (*calls)[call]
 		if c {
+			// Update existing callsign
 			item.LOTW = record[1] + record[2]
-		} else {
+			(*calls)[call] = item
+		} else if !partialMode {
+			// Only create new callsign if not in partial mode
 			item = data.HamCall{
 				Callsign: call,
 				LOTW:     record[1] + record[2],
 			}
+			(*calls)[call] = item
 		}
-		(*calls)[call] = item
+		// In partial mode, skip callsigns that don't exist in ULS data
 	}
 
 	fmt.Printf(" ... %s\n", time.Since(start).String())
-
 }

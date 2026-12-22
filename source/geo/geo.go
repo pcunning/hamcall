@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"strconv"
 	"sync"
@@ -14,17 +13,25 @@ import (
 	"github.com/pcunning/hamcall/downloader"
 )
 
-func Download(wg *sync.WaitGroup) error {
+// minRows is deliberately low: it only needs to rule out empty and error responses.
+const minRows = 1000
+
+func Download(wg *sync.WaitGroup, backup *downloader.BackupDownloader) error {
 	defer wg.Done()
 	fmt.Println("Downloading GEO data")
-	err := downloader.FetchHttp("ham-stations.csv", os.Getenv("GEO_URL"))
+
+	err := downloader.FetchWithBackup("ham-stations.csv", os.Getenv("GEO_URL"), "ham-stations.csv", validate, backup)
 	if err != nil {
-		log.Fatalf("Error downloading GEO data: %v", err)
+		return fmt.Errorf("GEO: %w", err)
 	}
 	return nil
 }
 
-func Process(calls *map[string]data.HamCall) {
+func validate(path string) error {
+	return downloader.ValidateCSV(path, ',', 11, minRows)
+}
+
+func Process(calls *map[string]data.HamCall, partialMode bool) {
 	start := time.Now()
 	fmt.Print("processing GEO")
 
@@ -65,16 +72,18 @@ func Process(calls *map[string]data.HamCall) {
 		call := record[0]
 		item, c := (*calls)[call]
 		if c {
+			// Update existing callsign
 			item.Location = &loc
-		} else {
+			(*calls)[call] = item
+		} else if !partialMode {
+			// Only create new callsign if not in partial mode
 			item = data.HamCall{
 				Callsign: call,
 				Location: &loc,
 			}
+			(*calls)[call] = item
 		}
-		(*calls)[call] = item
-
+		// In partial mode, skip callsigns that don't exist in ULS data
 	}
 	fmt.Printf(" ... %s\n", time.Since(start).String())
-
 }

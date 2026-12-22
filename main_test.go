@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,13 +16,13 @@ func TestWebHandler(t *testing.T) {
 	// Create test data
 	calls := map[string]data.HamCall{
 		"W5TEST": {
-			Callsign:  "W5TEST",
-			Name:      "John Smith",
-			FirstName: "John",
-			LastName:  "Smith",
-			Class:     "Extra",
-			State:     "TX",
-			Grant:     "2020-01-01",
+			Callsign:   "W5TEST",
+			Name:       "John Smith",
+			FirstName:  "John",
+			LastName:   "Smith",
+			Class:      "Extra",
+			State:      "TX",
+			Grant:      "2020-01-01",
 			Expiration: "2030-01-01",
 		},
 		"KC5ABC": {
@@ -111,30 +113,38 @@ func TestProcessFunction(t *testing.T) {
 	// We can't easily test the full functionality without setting up data files
 	// but we can at least ensure the function exists and runs without error
 	calls := make(map[string]data.HamCall)
-	
+
 	// This should not panic even if data files don't exist
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("process() function panicked: %v", r)
 		}
 	}()
-	
+
 	// Call process function - it will try to process files but should handle missing files gracefully
 	process(&calls)
-	
+
 	// calls should still be a valid map (even if empty due to missing files)
 	if calls == nil {
 		t.Fatalf("process() should not nil the calls map")
 	}
 }
 
-func TestDownloadFilesFunction(t *testing.T) {
-	// Test that downloadFiles function exists and can be referenced
-	// We skip actual execution to avoid network dependencies and log.Fatalf calls
-	
-	// Just verify we can reference the function (if we couldn't, this wouldn't compile)
-	_ = downloadFiles
-	
-	// Skip actual execution to avoid network dependencies
-	t.Skip("Skipping actual download test to avoid network dependencies and log.Fatalf calls")
+func TestReportBackupsUsed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "output")
+	t.Setenv("GITHUB_OUTPUT", path)
+
+	for _, files := range [][]string{nil, {"dmrid.dat", "lotw.csv"}} {
+		if err := reportBackupsUsed(files); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "backups-used=none\nbackups-used=dmrid.dat, lotw.csv\n"; string(got) != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
 }

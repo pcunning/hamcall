@@ -20,6 +20,7 @@ import (
 	"github.com/manifoldco/promptui"
 	"github.com/pcunning/hamcall/b2"
 	"github.com/pcunning/hamcall/data"
+	"github.com/pcunning/hamcall/downloader"
 	"github.com/pcunning/hamcall/source/geo"
 	"github.com/pcunning/hamcall/source/ised"
 	"github.com/pcunning/hamcall/source/lotw"
@@ -50,7 +51,26 @@ func main() {
 	uploadWorkers := 200
 
 	if *downloadDataFiles {
-		downloadFiles()
+		// Only runs that publish to B2 use the backups; the other modes stay read-only
+		var backup *downloader.BackupDownloader
+		if *runMode == "b2" {
+			prefix, err := downloader.BackupPrefix(os.Getenv("GEO_URL"))
+			if err != nil {
+				log.Fatal(err)
+			}
+			backup, err = downloader.NewBackupDownloader(keyID, applicationKey, prefix)
+			if err != nil {
+				log.Fatalf("Error initializing backup system: %v", err)
+			}
+		}
+		if err := downloadFiles(backup); err != nil {
+			log.Fatalf("Error downloading data: %v", err)
+		}
+		if backup != nil {
+			if err := reportBackupsUsed(backup.Restored()); err != nil {
+				fmt.Printf("Warning: could not report the backups used: %v\n", err)
+			}
+		}
 		fmt.Printf("download finished at %s\n", time.Since(start).String())
 
 	} else {
@@ -58,7 +78,7 @@ func main() {
 	}
 
 	calls := make(map[string]data.HamCall)
-	redirections := process(&calls)
+	process(&calls)
 	fmt.Printf("processing finished at %s\n", time.Since(start).String())
 
 	if *runMode == "b2" || *runMode == "stats" {
@@ -70,11 +90,11 @@ func main() {
 	}
 
 	if *runMode == "cli" || *runMode == "stats" {
-		cli(&calls, redirections)
+		cli(&calls)
 	}
 
 	if *runMode == "web" {
-		web(&calls, redirections, osSigExit)
+		web(&calls, osSigExit)
 	}
 
 	if *runMode == "sqlite" {
@@ -84,27 +104,57 @@ func main() {
 	fmt.Printf("total runtime %s\n", time.Since(start).String())
 }
 
-func downloadFiles() {
-	var wg sync.WaitGroup
+// reportBackupsUsed sets the backups-used output for the workflow notification.
+func reportBackupsUsed(files []string) error {
+	used := "none"
+	if len(files) > 0 {
+		used = strings.Join(files, ", ")
+	}
+	fmt.Printf("Backups used: %s\n", used)
 
-	wg.Add(5)
-
-	go uls.Download(&wg)
-	go ised.Download(&wg)
-	go radioid.Download(&wg)
-	go lotw.Download(&wg)
-	go geo.Download(&wg)
-
-	wg.Wait()
+	githubOutput := os.Getenv("GITHUB_OUTPUT")
+	if githubOutput == "" {
+		return nil
+	}
+	f, err := os.OpenFile(githubOutput, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "backups-used=%s\n", used)
+	return err
 }
 
-func process(calls *map[string]data.HamCall) *data.CallRedirections {
-	redirections := uls.Process(calls)
+// downloadFiles fetches every source. It returns an error if any secondary source
+// is unavailable from both its origin and the backup, because processing without
+// it would change the hash of every callsign it contributes to.
+func downloadFiles(backup *downloader.BackupDownloader) error {
+	var wg sync.WaitGroup
+	wg.Add(5)
+
+	// ULS has no backup and exits the program itself on failure
+	go uls.Download(&wg)
+
+	var isedErr, radioidErr, lotwErr, geoErr error
+	go func() { _, isedErr = ised.Download(&wg, backup) }()
+	go func() { radioidErr = radioid.Download(&wg, backup) }()
+	go func() { lotwErr = lotw.Download(&wg, backup) }()
+	go func() { geoErr = geo.Download(&wg, backup) }()
+
+	wg.Wait()
+
+	return errors.Join(isedErr, radioidErr, lotwErr, geoErr)
+}
+
+func process(calls *map[string]data.HamCall) {
+	ulsMode := os.Getenv("ULS_MODE")
+	partialMode := ulsMode == "partial"
+
+	uls.Process(calls)
 	ised.Process(calls, "ised_data/amateur_delim.txt")
-	radioid.Process(calls)
-	lotw.Process(calls)
-	geo.Process(calls)
-	return redirections
+	radioid.Process(calls, partialMode)
+	lotw.Process(calls, partialMode)
+	geo.Process(calls, partialMode)
 }
 
 func writeToB2(calls *map[string]data.HamCall, keyID, applicationKey string, uploadWorkers int, osSigExit chan bool, dryRun bool) {
@@ -122,7 +172,7 @@ func writeToB2(calls *map[string]data.HamCall, keyID, applicationKey string, upl
 	}
 }
 
-func cli(calls *map[string]data.HamCall, redirections *data.CallRedirections) {
+func cli(calls *map[string]data.HamCall) {
 	validate := func(input string) error {
 		var usCall = regexp.MustCompile(`^[AKNW][A-Z]{0,2}[0123456789][A-Z]{1,3}$`)
 
@@ -147,17 +197,7 @@ func cli(calls *map[string]data.HamCall, redirections *data.CallRedirections) {
 			fmt.Printf("Prompt failed %v\n", err)
 			return
 		}
-		
-		requestedCall := strings.ToUpper(result)
-		actualCall := redirections.ResolveCallsign(requestedCall)
-		hamCall := (*calls)[actualCall]
-		
-		// Add a note if this was a redirection
-		if requestedCall != actualCall {
-			hamCall.Callsign = actualCall + " (redirected from " + requestedCall + ")"
-		}
-		
-		j, err := json.MarshalIndent(hamCall, "", "  ")
+		j, err := json.MarshalIndent((*calls)[strings.ToUpper(result)], "", "  ")
 		if err != nil {
 			log.Fatalf("error marshaling JSON: %v", err)
 		}
@@ -165,22 +205,12 @@ func cli(calls *map[string]data.HamCall, redirections *data.CallRedirections) {
 	}
 }
 
-func web(calls *map[string]data.HamCall, redirections *data.CallRedirections, osSigExit chan bool) {
+func web(calls *map[string]data.HamCall, osSigExit chan bool) {
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestedCall := r.URL.Path[len("/") : len(r.URL.Path)-len(".json")]
-		requestedCall = strings.ToUpper(requestedCall)
+		call := r.URL.Path[len("/") : len(r.URL.Path)-len(".json")]
 		fmt.Printf("%s: %s\n", r.Method, r.URL.Path)
-		
-		actualCall := redirections.ResolveCallsign(requestedCall)
-		hamCall := (*calls)[actualCall]
-		
-		// Add a note if this was a redirection
-		if requestedCall != actualCall {
-			hamCall.Callsign = actualCall + " (redirected from " + requestedCall + ")"
-		}
-		
-		j, err := json.Marshal(hamCall)
+		j, err := json.Marshal((*calls)[strings.ToUpper(call)])
 		if err != nil {
 			// log.Fatalf(err.Error())
 		}
