@@ -1,10 +1,13 @@
 package downloader
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
-	"path/filepath"
+	"path"
+	"strings"
 
 	"gopkg.in/kothar/go-backblaze.v0"
 )
@@ -12,7 +15,25 @@ import (
 // BackupDownloader handles backup operations with B2
 type BackupDownloader struct {
 	bucket *backblaze.Bucket
-	path   string
+	prefix string
+}
+
+// BackupPrefix derives where backups are stored from GEO_URL, which points at a
+// file under a hidden path in the same bucket. Backups go in a folder named after
+// that file, so they are as hard to find as it is and can never overwrite it.
+func BackupPrefix(geoURL string) (string, error) {
+	u, err := url.Parse(geoURL)
+	if err != nil {
+		// The parse error would include the URL, which is secret
+		return "", errors.New("GEO_URL is not a valid URL")
+	}
+	name := strings.Trim(u.Path, "/")
+	// Backblaze's own download URLs have the form /file/<bucket>/<name>
+	name = strings.TrimPrefix(name, "file/hamcall/")
+	if u.Host == "" || name == "" {
+		return "", errors.New("GEO_URL must be set to the URL of a file")
+	}
+	return name + "-backups", nil
 }
 
 // NewBackupDownloader creates a new backup downloader
@@ -36,7 +57,7 @@ func NewBackupDownloader(keyID, applicationKey, backupPath string) (*BackupDownl
 
 	return &BackupDownloader{
 		bucket: bucket,
-		path:   backupPath,
+		prefix: backupPath,
 	}, nil
 }
 
@@ -48,18 +69,19 @@ func (bd *BackupDownloader) UploadBackup(localFile, remoteFile string) error {
 	}
 	defer file.Close()
 
-	backupPath := filepath.Join(bd.path, remoteFile)
+	backupPath := path.Join(bd.prefix, remoteFile)
 	_, err = bd.bucket.UploadFile(backupPath, nil, file)
 	return err
 }
 
 // DownloadBackup downloads a file from the backup location
 func (bd *BackupDownloader) DownloadBackup(remoteFile, localFile string) error {
-	backupPath := filepath.Join(bd.path, remoteFile)
-	
+	backupPath := path.Join(bd.prefix, remoteFile)
+
 	_, reader, err := bd.bucket.DownloadFileByName(backupPath)
 	if err != nil {
-		return err
+		// These errors can include the file's path, which must not reach the logs
+		return errors.New(strings.ReplaceAll(err.Error(), bd.prefix, "***"))
 	}
 	defer reader.Close()
 
@@ -73,35 +95,42 @@ func (bd *BackupDownloader) DownloadBackup(remoteFile, localFile string) error {
 	return err
 }
 
-// FetchWithBackup tries to fetch from primary URL, falls back to backup, and updates backup on success
-func FetchWithBackup(localFile, primaryURL, backupFile string, backup *BackupDownloader) error {
-	// Try primary download first
+// FetchWithBackup downloads primaryURL to localFile and checks it with validate. A valid
+// file replaces the copy in B2. If the download or validation fails, the copy in
+// B2 is restored and validated instead.
+//
+// An error means there is no usable data, or that the backup could not be
+// updated. Callers must not carry on without the source: a missing source
+// changes the hash of every callsign it contributes to.
+func FetchWithBackup(localFile, primaryURL, backupFile string, validate func(path string) error, backup *BackupDownloader) error {
 	err := FetchHttp(localFile, primaryURL)
 	if err == nil {
-		// Primary succeeded, upload to backup if backup system is available
-		if backup != nil {
-			if uploadErr := backup.UploadBackup(localFile, backupFile); uploadErr != nil {
-				fmt.Printf("Warning: Failed to upload %s to backup: %v\n", backupFile, uploadErr)
-			} else {
-				fmt.Printf("Successfully backed up %s to B2\n", backupFile)
-			}
+		err = validate(localFile)
+	}
+	if err == nil {
+		if backup == nil {
+			return nil
 		}
+		if err := backup.UploadBackup(localFile, backupFile); err != nil {
+			return fmt.Errorf("saving %s to backup: %w", backupFile, err)
+		}
+		fmt.Printf("Successfully backed up %s to B2\n", backupFile)
 		return nil
 	}
 
-	// Primary failed, try backup if available
-	fmt.Printf("Primary download failed for %s: %v\n", localFile, err)
-	if backup != nil {
-		fmt.Printf("Attempting to download %s from backup...\n", localFile)
-		if backupErr := backup.DownloadBackup(backupFile, localFile); backupErr == nil {
-			fmt.Printf("Successfully restored %s from backup\n", localFile)
-			return nil
-		} else {
-			fmt.Printf("Backup download also failed for %s: %v\n", localFile, backupErr)
-			return backupErr
-		}
+	if backup == nil {
+		return err
 	}
 
-	// Primary failed and no backup system available
-	return err
+	fmt.Printf("Primary download failed for %s: %v\n", localFile, err)
+	fmt.Printf("Attempting to download %s from backup...\n", localFile)
+	backupErr := backup.DownloadBackup(backupFile, localFile)
+	if backupErr == nil {
+		backupErr = validate(localFile)
+	}
+	if backupErr != nil {
+		return fmt.Errorf("primary failed: %w; backup failed: %w", err, backupErr)
+	}
+	fmt.Printf("Successfully restored %s from backup\n", localFile)
+	return nil
 }

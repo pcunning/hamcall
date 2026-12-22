@@ -12,29 +12,58 @@ import (
 	"github.com/pcunning/hamcall/downloader"
 )
 
+const dataFile = "ised_data/amateur_delim.txt"
+
+// minRows is roughly half of the ~92,000 rows published in December 2026.
+const minRows = 40000
+
 func Download(wg *sync.WaitGroup, backup *downloader.BackupDownloader) (string, error) {
 	defer wg.Done()
 	fmt.Println("Downloading ISED (Canada) data")
-	
-	var err error
-	if backup != nil {
-		err = downloader.FetchWithBackup("ised.zip", "https://apc-cap.ic.gc.ca/datafiles/amateur_delim.zip", "ised.zip", backup)
-	} else {
-		err = downloader.FetchHttp("ised.zip", "https://apc-cap.ic.gc.ca/datafiles/amateur_delim.zip")
-	}
-	
+
+	err := downloader.FetchWithBackup("ised.zip", "https://apc-cap.ic.gc.ca/datafiles/amateur_delim.zip", "ised.zip", validate, backup)
 	if err != nil {
-		fmt.Printf("Warning: Error downloading ISED (Canada) data: %v\n", err)
-		return "", err
+		return "", fmt.Errorf("ISED: %w", err)
 	}
 
-	_, err = downloader.Unzip("ised.zip", "ised_data")
-	if err != nil {
-		fmt.Printf("Warning: Error unzipping ISED (Canada) data: %v\n", err)
-		return "", err
-	}
+	return dataFile, nil
+}
 
-	return "ised_data/amateur_delim.txt", nil
+// validate unzips the archive and checks the data file inside it.
+func validate(path string) error {
+	// Remove any earlier copy so it can't stand in for one missing from the archive.
+	if err := os.Remove(dataFile); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := downloader.Unzip(path, "ised_data"); err != nil {
+		return fmt.Errorf("unzipping: %w", err)
+	}
+	return validateData(dataFile)
+}
+
+// validateData splits lines the way ProcessLine does, which reads 12 columns.
+func validateData(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	rows := 0
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		rows++
+		if n := strings.Count(scanner.Text(), ";") + 1; n < 12 {
+			return fmt.Errorf("row %d has %d fields, expected at least 12", rows, n)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if rows < minRows {
+		return fmt.Errorf("only %d rows, expected at least %d", rows, minRows)
+	}
+	return nil
 }
 
 func ProcessLine(line string) data.HamCall {

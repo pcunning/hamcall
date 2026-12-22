@@ -13,22 +13,22 @@ import (
 	"github.com/pcunning/hamcall/downloader"
 )
 
+// minRows is roughly half of the ~332,000 rows published in December 2026.
+const minRows = 150000
+
 func Download(wg *sync.WaitGroup, backup *downloader.BackupDownloader) error {
 	defer wg.Done()
 	fmt.Println("Downloading radioid data")
-	
-	var err error
-	if backup != nil {
-		err = downloader.FetchWithBackup("dmrid.dat", "https://www.radioid.net/static/dmrid.dat", "dmrid.dat", backup)
-	} else {
-		err = downloader.FetchHttp("dmrid.dat", "https://www.radioid.net/static/dmrid.dat")
-	}
-	
+
+	err := downloader.FetchWithBackup("dmrid.dat", "https://www.radioid.net/static/dmrid.dat", "dmrid.dat", validate, backup)
 	if err != nil {
-		fmt.Printf("Warning: Error downloading RadioID data: %v\n", err)
-		return err
+		return fmt.Errorf("RadioID: %w", err)
 	}
 	return nil
+}
+
+func validate(path string) error {
+	return downloader.ValidateCSV(path, ';', 2, minRows)
 }
 
 func Process(calls *map[string]data.HamCall, partialMode bool) {

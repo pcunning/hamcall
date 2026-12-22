@@ -51,7 +51,21 @@ func main() {
 	uploadWorkers := 200
 
 	if *downloadDataFiles {
-		downloadFiles(keyID, applicationKey)
+		// Only runs that publish to B2 use the backups; the other modes stay read-only
+		var backup *downloader.BackupDownloader
+		if *runMode == "b2" {
+			prefix, err := downloader.BackupPrefix(os.Getenv("GEO_URL"))
+			if err != nil {
+				log.Fatal(err)
+			}
+			backup, err = downloader.NewBackupDownloader(keyID, applicationKey, prefix)
+			if err != nil {
+				log.Fatalf("Error initializing backup system: %v", err)
+			}
+		}
+		if err := downloadFiles(backup); err != nil {
+			log.Fatalf("Error downloading data: %v", err)
+		}
 		fmt.Printf("download finished at %s\n", time.Since(start).String())
 
 	} else {
@@ -85,60 +99,31 @@ func main() {
 	fmt.Printf("total runtime %s\n", time.Since(start).String())
 }
 
-func downloadFiles(keyID, applicationKey string) {
+// downloadFiles fetches every source. It returns an error if any secondary source
+// is unavailable from both its origin and the backup, because processing without
+// it would change the hash of every callsign it contributes to.
+func downloadFiles(backup *downloader.BackupDownloader) error {
 	var wg sync.WaitGroup
-
-	// Create backup downloader if B2 credentials and backup path are configured
-	backupPath := os.Getenv("BACKUP_PATH")
-	var backup *downloader.BackupDownloader
-	if backupPath != "" && keyID != "" && applicationKey != "" {
-		var err error
-		backup, err = downloader.NewBackupDownloader(keyID, applicationKey, backupPath)
-		if err != nil {
-			fmt.Printf("Warning: Failed to initialize backup downloader: %v\n", err)
-			fmt.Printf("Continuing without backup system - downloads will not be resilient\n")
-			backup = nil
-		} else {
-			fmt.Printf("Backup system enabled with path: %s\n", backupPath)
-		}
-	} else {
-		fmt.Printf("Backup system not configured (set BACKUP_PATH, B2_KEYID, B2_APPKEY to enable)\n")
-	}
-
 	wg.Add(5)
 
-	// ULS is critical - must succeed
+	// ULS has no backup and exits the program itself on failure
 	go uls.Download(&wg)
-	
-	// Secondary services - try primary, fallback to backup if available
-	go func() {
-		if _, err := ised.Download(&wg, backup); err != nil {
-			fmt.Printf("Warning: Continuing without ISED data\n")
-		}
-	}()
-	go func() {
-		if err := radioid.Download(&wg, backup); err != nil {
-			fmt.Printf("Warning: Continuing without RadioID data\n")
-		}
-	}()
-	go func() {
-		if err := lotw.Download(&wg, backup); err != nil {
-			fmt.Printf("Warning: Continuing without LOTW data\n")
-		}
-	}()
-	go func() {
-		if err := geo.Download(&wg, backup); err != nil {
-			fmt.Printf("Warning: Continuing without GEO data\n")
-		}
-	}()
+
+	var isedErr, radioidErr, lotwErr, geoErr error
+	go func() { _, isedErr = ised.Download(&wg, backup) }()
+	go func() { radioidErr = radioid.Download(&wg, backup) }()
+	go func() { lotwErr = lotw.Download(&wg, backup) }()
+	go func() { geoErr = geo.Download(&wg, backup) }()
 
 	wg.Wait()
+
+	return errors.Join(isedErr, radioidErr, lotwErr, geoErr)
 }
 
 func process(calls *map[string]data.HamCall) {
 	ulsMode := os.Getenv("ULS_MODE")
 	partialMode := ulsMode == "partial"
-	
+
 	uls.Process(calls)
 	ised.Process(calls, "ised_data/amateur_delim.txt")
 	radioid.Process(calls, partialMode)

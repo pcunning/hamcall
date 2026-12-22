@@ -51,33 +51,27 @@ The application includes a backup system for secondary data sources to ensure re
 
 ### Configuration
 
-Set the `BACKUP_PATH` environment variable to enable backup functionality:
+There is nothing extra to configure. Runs that publish to B2 (`-dl -m=b2`) keep backups using the same `B2_KEYID`, `B2_APPKEY` and `GEO_URL` they already need. `GEO_URL` points at a file under a hidden path in the B2 bucket, and backups are stored next to it in `<that file>-backups/`.
 
-```bash
-export BACKUP_PATH="backups"  # Path in B2 bucket where backup files are stored
-export B2_KEYID="your_b2_key_id"
-export B2_APPKEY="your_b2_application_key"
-```
+Other modes don't use the backups, and stop if a source can't be downloaded.
 
 ### How It Works
 
 1. **Primary Download**: The system first attempts to download from the original source
-2. **Backup on Success**: If successful, the file is automatically uploaded to the backup path in B2
-3. **Fallback on Failure**: If the primary source fails, the system attempts to download from the backup
-4. **Graceful Degradation**: If both primary and backup fail, processing continues without that data source
+2. **Validation**: The file must have the expected format and a plausible number of rows, so error pages and empty files are rejected
+3. **Backup on Success**: A valid file replaces the copy in B2
+4. **Fallback on Failure**: If the download or validation fails, the last good copy is restored from B2
+5. **Stop if Neither Works**: Processing without a source would change the hash of every callsign it contributes to, so the run fails instead
 
-### Behavior by Service
+The run also fails if B2 is unavailable or a backup can't be saved. ULS has no backup.
 
-- **ULS (Primary)**: Always required - fatal error if unavailable
-- **LOTW, RadioID, GEO, ISED (Secondary)**: Resilient with backup system - warnings on failure but processing continues
+The first successful run creates the backups, so there is nothing to fall back to before then.
 
 ### Example Output
 
 ```
-Backup system enabled with path: backups
 Downloading lotw data
-Primary download failed for lotw.csv, trying backup...
-Successfully downloaded lotw.csv from backup
-Warning: Error downloading GEO data: connection refused
-Continuing without GEO data due to download failure
+Primary download failed for lotw.csv: unexpected HTTP status 503 Service Unavailable
+Attempting to download lotw.csv from backup...
+Successfully restored lotw.csv from backup
 ```

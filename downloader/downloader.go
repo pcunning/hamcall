@@ -14,15 +14,23 @@ import (
 	"github.com/jlaffaye/ftp"
 )
 
+// httpClient bounds the whole request, so a source that accepts the connection
+// but never finishes responding counts as a failure instead of hanging the run.
+var httpClient = &http.Client{Timeout: 10 * time.Minute}
+
 func FetchHttp(filepath string, u string) error {
 	// From https://golangcode.com/download-a-file-from-a-url/
 
 	// Get the data
-	resp, err := http.Get(u)
+	resp, err := httpClient.Get(u)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected HTTP status %s", resp.Status)
+	}
 
 	// Create the file
 	out, err := os.Create(filepath)

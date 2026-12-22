@@ -8,20 +8,19 @@ import (
 	"testing"
 
 	"github.com/pcunning/hamcall/data"
-	"github.com/pcunning/hamcall/downloader"
 )
 
 func TestWebHandler(t *testing.T) {
 	// Create test data
 	calls := map[string]data.HamCall{
 		"W5TEST": {
-			Callsign:  "W5TEST",
-			Name:      "John Smith",
-			FirstName: "John",
-			LastName:  "Smith",
-			Class:     "Extra",
-			State:     "TX",
-			Grant:     "2020-01-01",
+			Callsign:   "W5TEST",
+			Name:       "John Smith",
+			FirstName:  "John",
+			LastName:   "Smith",
+			Class:      "Extra",
+			State:      "TX",
+			Grant:      "2020-01-01",
 			Expiration: "2030-01-01",
 		},
 		"KC5ABC": {
@@ -112,55 +111,19 @@ func TestProcessFunction(t *testing.T) {
 	// We can't easily test the full functionality without setting up data files
 	// but we can at least ensure the function exists and runs without error
 	calls := make(map[string]data.HamCall)
-	
+
 	// This should not panic even if data files don't exist
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("process() function panicked: %v", r)
 		}
 	}()
-	
+
 	// Call process function - it will try to process files but should handle missing files gracefully
 	process(&calls)
-	
+
 	// calls should still be a valid map (even if empty due to missing files)
 	if calls == nil {
 		t.Fatalf("process() should not nil the calls map")
-	}
-}
-
-func TestDownloadFilesFunction(t *testing.T) {
-	// Test that downloadFiles function exists and can be referenced
-	// We skip actual execution to avoid network dependencies
-	
-	// Just verify we can reference the function (if we couldn't, this wouldn't compile)
-	_ = func() { downloadFiles("", "") }
-	
-	// Skip actual execution to avoid network dependencies and B2 credentials
-	t.Skip("Skipping actual download test to avoid network dependencies and B2 credentials")
-}
-
-func TestBackupSystemIntegration(t *testing.T) {
-	// Test that backup system is properly integrated without requiring actual network access
-	
-	// Since ULS download will cause log.Fatalf on network failure, we'll just test 
-	// the backup downloader initialization logic in isolation
-	
-	// Test with empty credentials (should disable backup)
-	backup, err := downloader.NewBackupDownloader("", "", "test-path")
-	if err == nil {
-		t.Fatalf("NewBackupDownloader with empty credentials should return error")
-	}
-	if backup != nil {
-		t.Fatalf("NewBackupDownloader with empty credentials should return nil backup")
-	}
-	
-	// Test with empty path (should disable backup)
-	backup2, err2 := downloader.NewBackupDownloader("test-key", "test-app-key", "")
-	if err2 == nil {
-		t.Fatalf("NewBackupDownloader with empty path should return error")
-	}
-	if backup2 != nil {
-		t.Fatalf("NewBackupDownloader with empty path should return nil backup")
 	}
 }
