@@ -7,7 +7,9 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/kothar/go-backblaze.v0"
 )
@@ -16,6 +18,16 @@ import (
 type BackupDownloader struct {
 	bucket *backblaze.Bucket
 	prefix string
+
+	mu       sync.Mutex
+	restored []string
+}
+
+// Restored returns the names of the files that came from the backup, sorted.
+func (bd *BackupDownloader) Restored() []string {
+	bd.mu.Lock()
+	defer bd.mu.Unlock()
+	return slices.Sorted(slices.Values(bd.restored))
 }
 
 // BackupPrefix derives where backups are stored from GEO_URL, which points at a
@@ -131,6 +143,9 @@ func FetchWithBackup(localFile, primaryURL, backupFile string, validate func(pat
 	if backupErr != nil {
 		return fmt.Errorf("primary failed: %w; backup failed: %w", err, backupErr)
 	}
+	backup.mu.Lock()
+	backup.restored = append(backup.restored, backupFile)
+	backup.mu.Unlock()
 	fmt.Printf("Successfully restored %s from backup\n", localFile)
 	return nil
 }

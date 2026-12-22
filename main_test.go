@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -125,5 +127,24 @@ func TestProcessFunction(t *testing.T) {
 	// calls should still be a valid map (even if empty due to missing files)
 	if calls == nil {
 		t.Fatalf("process() should not nil the calls map")
+	}
+}
+
+func TestReportBackupsUsed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "output")
+	t.Setenv("GITHUB_OUTPUT", path)
+
+	for _, files := range [][]string{nil, {"dmrid.dat", "lotw.csv"}} {
+		if err := reportBackupsUsed(files); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "backups-used=none\nbackups-used=dmrid.dat, lotw.csv\n"; string(got) != want {
+		t.Errorf("output = %q, want %q", got, want)
 	}
 }

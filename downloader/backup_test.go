@@ -136,6 +136,13 @@ func TestFetchWithBackup(t *testing.T) {
 					t.Errorf("local file = %q, want %q", got, tt.wantLocal)
 				}
 			}
+			if backup != nil {
+				// Only a successful fetch that didn't use the source counts as restored
+				want := !tt.wantErr && tt.wantLocal == tt.stored
+				if got := len(backup.Restored()) == 1; got != want {
+					t.Errorf("Restored() = %v, want restored %v", backup.Restored(), want)
+				}
+			}
 			if got := f.files["backups/lotw.csv"]; got != tt.wantStored {
 				t.Errorf("stored backup = %q, want %q", got, tt.wantStored)
 			}

@@ -66,6 +66,11 @@ func main() {
 		if err := downloadFiles(backup); err != nil {
 			log.Fatalf("Error downloading data: %v", err)
 		}
+		if backup != nil {
+			if err := reportBackupsUsed(backup.Restored()); err != nil {
+				fmt.Printf("Warning: could not report the backups used: %v\n", err)
+			}
+		}
 		fmt.Printf("download finished at %s\n", time.Since(start).String())
 
 	} else {
@@ -97,6 +102,27 @@ func main() {
 	}
 
 	fmt.Printf("total runtime %s\n", time.Since(start).String())
+}
+
+// reportBackupsUsed sets the backups-used output for the workflow notification.
+func reportBackupsUsed(files []string) error {
+	used := "none"
+	if len(files) > 0 {
+		used = strings.Join(files, ", ")
+	}
+	fmt.Printf("Backups used: %s\n", used)
+
+	githubOutput := os.Getenv("GITHUB_OUTPUT")
+	if githubOutput == "" {
+		return nil
+	}
+	f, err := os.OpenFile(githubOutput, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "backups-used=%s\n", used)
+	return err
 }
 
 // downloadFiles fetches every source. It returns an error if any secondary source
