@@ -44,3 +44,34 @@ Since the hangup is moving the files to the CDN the next step was to write them 
 - LOTW https://lotw.arrl.org/
 - RadioID https://www.radioid.net/
 - Location https://haminfo.tetranz.com
+
+## Backup System
+
+The application includes a backup system for secondary data sources to ensure resilient processing even when external services are unavailable (such as during ARRL LOTW maintenance).
+
+### Configuration
+
+There is nothing extra to configure. Runs that publish to B2 (`-dl -m=b2`) keep backups using the same `B2_KEYID`, `B2_APPKEY` and `GEO_URL` they already need. `GEO_URL` points at a file under a hidden path in the B2 bucket, and backups are stored next to it in `<that file>-backups/`.
+
+Other modes don't use the backups, and stop if a source can't be downloaded.
+
+### How It Works
+
+1. **Primary Download**: The system first attempts to download from the original source
+2. **Validation**: The file must have the expected format and a plausible number of rows, so error pages and empty files are rejected
+3. **Backup on Success**: A valid file replaces the copy in B2
+4. **Fallback on Failure**: If the download or validation fails, the last good copy is restored from B2
+5. **Stop if Neither Works**: Processing without a source would change the hash of every callsign it contributes to, so the run fails instead
+
+The run also fails if B2 is unavailable or a backup can't be saved. ULS has no backup.
+
+The first successful run creates the backups, so there is nothing to fall back to before then.
+
+### Example Output
+
+```
+Downloading lotw data
+Primary download failed for lotw.csv: unexpected HTTP status 503 Service Unavailable
+Attempting to download lotw.csv from backup...
+Successfully restored lotw.csv from backup
+```

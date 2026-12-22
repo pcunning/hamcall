@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"strconv"
 	"sync"
@@ -14,14 +13,22 @@ import (
 	"github.com/pcunning/hamcall/downloader"
 )
 
-func Download(wg *sync.WaitGroup) error {
+// minRows is deliberately low: it only needs to rule out empty and error responses.
+const minRows = 1000
+
+func Download(wg *sync.WaitGroup, backup *downloader.BackupDownloader) error {
 	defer wg.Done()
 	fmt.Println("Downloading GEO data")
-	err := downloader.FetchHttp("ham-stations.csv", os.Getenv("GEO_URL"))
+
+	err := downloader.FetchWithBackup("ham-stations.csv", os.Getenv("GEO_URL"), "ham-stations.csv", validate, backup)
 	if err != nil {
-		log.Fatalf("Error downloading GEO data: %v", err)
+		return fmt.Errorf("GEO: %w", err)
 	}
 	return nil
+}
+
+func validate(path string) error {
+	return downloader.ValidateCSV(path, ',', 11, minRows)
 }
 
 func Process(calls *map[string]data.HamCall, partialMode bool) {

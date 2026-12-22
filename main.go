@@ -20,6 +20,7 @@ import (
 	"github.com/manifoldco/promptui"
 	"github.com/pcunning/hamcall/b2"
 	"github.com/pcunning/hamcall/data"
+	"github.com/pcunning/hamcall/downloader"
 	"github.com/pcunning/hamcall/source/geo"
 	"github.com/pcunning/hamcall/source/ised"
 	"github.com/pcunning/hamcall/source/lotw"
@@ -50,7 +51,26 @@ func main() {
 	uploadWorkers := 200
 
 	if *downloadDataFiles {
-		downloadFiles()
+		// Only runs that publish to B2 use the backups; the other modes stay read-only
+		var backup *downloader.BackupDownloader
+		if *runMode == "b2" {
+			prefix, err := downloader.BackupPrefix(os.Getenv("GEO_URL"))
+			if err != nil {
+				log.Fatal(err)
+			}
+			backup, err = downloader.NewBackupDownloader(keyID, applicationKey, prefix)
+			if err != nil {
+				log.Fatalf("Error initializing backup system: %v", err)
+			}
+		}
+		if err := downloadFiles(backup); err != nil {
+			log.Fatalf("Error downloading data: %v", err)
+		}
+		if backup != nil {
+			if err := reportBackupsUsed(backup.Restored()); err != nil {
+				fmt.Printf("Warning: could not report the backups used: %v\n", err)
+			}
+		}
 		fmt.Printf("download finished at %s\n", time.Since(start).String())
 
 	} else {
@@ -84,24 +104,52 @@ func main() {
 	fmt.Printf("total runtime %s\n", time.Since(start).String())
 }
 
-func downloadFiles() {
-	var wg sync.WaitGroup
+// reportBackupsUsed sets the backups-used output for the workflow notification.
+func reportBackupsUsed(files []string) error {
+	used := "none"
+	if len(files) > 0 {
+		used = strings.Join(files, ", ")
+	}
+	fmt.Printf("Backups used: %s\n", used)
 
+	githubOutput := os.Getenv("GITHUB_OUTPUT")
+	if githubOutput == "" {
+		return nil
+	}
+	f, err := os.OpenFile(githubOutput, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "backups-used=%s\n", used)
+	return err
+}
+
+// downloadFiles fetches every source. It returns an error if any secondary source
+// is unavailable from both its origin and the backup, because processing without
+// it would change the hash of every callsign it contributes to.
+func downloadFiles(backup *downloader.BackupDownloader) error {
+	var wg sync.WaitGroup
 	wg.Add(5)
 
+	// ULS has no backup and exits the program itself on failure
 	go uls.Download(&wg)
-	go ised.Download(&wg)
-	go radioid.Download(&wg)
-	go lotw.Download(&wg)
-	go geo.Download(&wg)
+
+	var isedErr, radioidErr, lotwErr, geoErr error
+	go func() { _, isedErr = ised.Download(&wg, backup) }()
+	go func() { radioidErr = radioid.Download(&wg, backup) }()
+	go func() { lotwErr = lotw.Download(&wg, backup) }()
+	go func() { geoErr = geo.Download(&wg, backup) }()
 
 	wg.Wait()
+
+	return errors.Join(isedErr, radioidErr, lotwErr, geoErr)
 }
 
 func process(calls *map[string]data.HamCall) {
 	ulsMode := os.Getenv("ULS_MODE")
 	partialMode := ulsMode == "partial"
-	
+
 	uls.Process(calls)
 	ised.Process(calls, "ised_data/amateur_delim.txt")
 	radioid.Process(calls, partialMode)
