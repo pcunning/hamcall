@@ -57,6 +57,27 @@ The rest of the file still describes the old license. The website shows the curr
 
 The field is only set when the old callsign has no active license and its last holder has exactly one active callsign of the same type (individual, club, etc.). Expired calls without a replacement, reassigned calls and holders with several active calls don't get one.
 
+## Callsign history
+
+`past_holders` lists others who held the callsign, and `past_callsigns` lists other calls its current holder had. Both are sorted oldest first:
+
+```json
+{
+  "callsign": "N7UH",
+  "past_holders": [
+    {"name": "BALLARD JR, CLARK T", "from": "01/31/2001", "to": "01/31/2021"}
+  ],
+  "past_callsigns": [
+    {"callsign": "KD7MPA", "from": "04/04/2001", "to": "02/22/2023"}
+  ]
+}
+```
+
+- `from` is when the license was issued. If that isn't on record, it's the earliest known date and `from_approximate` is `true`, meaning the license may be older.
+- `to` is when the license expired or was cancelled, whichever came first.
+- Dates can be missing, for example when the FCC names a previous callsign that is no longer in its files.
+- Only licenses in the FCC ULS files are covered, so holders from before the late 1990s are often missing.
+
 ## Backup System
 
 The application includes a backup system for secondary data sources to ensure resilient processing even when external services are unavailable (such as during ARRL LOTW maintenance).

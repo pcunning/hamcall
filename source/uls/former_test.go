@@ -44,10 +44,11 @@ func TestFormerCalls(t *testing.T) {
 			}
 			// Map iteration order varies, so repeat to catch unstable results
 			for range 20 {
-				licenses, err := readLicenses(strings.NewReader(hd.String()), strings.NewReader(en.String()))
-				if err != nil {
+				licenses := newLicenseSet()
+				if err := licenses.add(strings.NewReader(hd.String()), strings.NewReader(en.String()), strings.NewReader(""), strings.NewReader("")); err != nil {
 					t.Fatal(err)
 				}
+				licenses.choosePublished()
 				got := licenses.formerCalls()
 				if !maps.Equal(got, tt.want) {
 					t.Fatalf("got %v, want %v", got, tt.want)
@@ -74,6 +75,7 @@ func TestProcess(t *testing.T) {
 		"EN.dat": enLine("1", "KO4JZT", "F1", "I") + enLine("2", "WW0CJ", "F1", "I") +
 			enLine("11", "K1AA", "F11", "I") + enLine("10", "K1AA", "F10", "I") +
 			enLine("10000", "K1BB", "F10000", "I") + enLine("9", "K1BB", "F9", "I") + enLine("20", "K1BB", "F20", "I"),
+		"HS.dat": "",
 		"AM.dat": amLine("11", "K1AA") + amLine("10", "K1AA") +
 			amLine("9", "K1BB") + amLine("10000", "K1BB") + amLine("20", "K1BB"),
 	} {

@@ -23,9 +23,10 @@ func Download(wg *sync.WaitGroup) error {
 
 	switch ulsMode {
 	case "partial":
-		wg.Add(2)
+		wg.Add(3)
 		go DownloadDailyLicenses(wg)
 		go DownloadDailyApplications(wg)
+		go downloadWeeklyContext(wg)
 	case "full":
 		// First download weekly files, then daily files to avoid overwriting merged data
 		weeklyWg := &sync.WaitGroup{}
@@ -48,6 +49,22 @@ func Download(wg *sync.WaitGroup) error {
 	}
 
 	return nil
+}
+
+// downloadWeeklyContext fetches the weekly licenses for partial mode. Daily files
+// lack the other licenses needed to tell who held a callsign before.
+func downloadWeeklyContext(wg *sync.WaitGroup) {
+	defer wg.Done()
+
+	fmt.Println("Downloading weekly ULS License data for callsign history")
+
+	err := downloader.FetchFtp("l_amat_weekly.zip", "ftp://wirelessftp.fcc.gov:21/pub/uls/complete/l_amat.zip")
+	if err != nil {
+		log.Fatalf("Error downloading weekly ULS license data: %v", err)
+	}
+	if _, err := downloader.Unzip("l_amat_weekly.zip", weeklyDir); err != nil {
+		log.Fatalf("Error unzipping weekly ULS license data: %v", err)
+	}
 }
 
 func DownloadLicenses(wg *sync.WaitGroup) error {
@@ -329,6 +346,7 @@ func Process(calls *map[string]data.HamCall) {
 	ProcessEN(calls, licenses)
 	ProcessHD(calls, licenses)
 	markFormerCalls(calls, licenses)
+	addHistory(calls, licenses)
 	LoadFileNumbers(calls)
 }
 
