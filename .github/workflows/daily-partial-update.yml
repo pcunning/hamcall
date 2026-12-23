@@ -12,13 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download latest hamcall binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          # Get the latest release
-          LATEST_RELEASE=$(curl -s "https://api.github.com/repos/${{ github.repository }}/releases" | jq -r 'map(select(.draft == false)) | sort_by(.published_at) | last | .tag_name')
+          # Releases are marked as pre-releases, so "latest" doesn't include them
+          LATEST_RELEASE=$(gh api "repos/$GH_REPO/releases" --jq 'map(select(.draft == false)) | sort_by(.published_at) | last | .tag_name')
           echo "Latest release: $LATEST_RELEASE"
-          
-          # Download the binary
-          curl -L -o hamcall "https://github.com/${{ github.repository }}/releases/download/$LATEST_RELEASE/hamcall"
+
+          gh release download "$LATEST_RELEASE" --pattern hamcall
           chmod +x hamcall
 
       - name: Run hamcall in partial mode
@@ -31,5 +33,23 @@ jobs:
           ULS_MODE: partial
 
       - name: Send workflow notification
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
+          RECORDS: ${{ steps.run_hamcall_partial.outputs.updated-records }}
+          RUN_TIME: ${{ steps.run_hamcall_partial.outputs.run-time }}
+          BACKUPS: ${{ steps.run_hamcall_partial.outputs.backups-used }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: |
-          curl -X POST --data-urlencode "payload={\"username\": \"Github Actions\", \"icon_url\": \"https://camo.githubusercontent.com/eeb25c8fe7d597494949032a0a1b2e79830bd8c69d5cc495efdb62fac04007c0/68747470733a2f2f63646e2e73766172756e2e6465762f67682f616374696f6e732e706e67\", \"attachments\": [{\"author_name\": \"hamcall.dev\", \"title\": \"daily partial update result: ${{ job.status }}\", \"title_link\": \"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\", \"text\": \"Partial update completed - Updated ${{steps.run_hamcall_partial.outputs.updated-records}} records in ${{steps.run_hamcall_partial.outputs.run-time}}. Backups used: ${{steps.run_hamcall_partial.outputs.backups-used}}\"}]}" ${{ secrets.DISCORD_WEBHOOK }}
+          if [ "$STATUS" = "success" ]; then
+            TEXT="Partial update completed - Updated $RECORDS records in $RUN_TIME. Backups used: $BACKUPS"
+          else
+            TEXT="The update did not finish. Open the run to see what went wrong."
+          fi
+          PAYLOAD=$(jq -n --arg title "daily partial update result: $STATUS" --arg url "$RUN_URL" --arg text "$TEXT" '{
+            username: "Github Actions",
+            icon_url: "https://camo.githubusercontent.com/eeb25c8fe7d597494949032a0a1b2e79830bd8c69d5cc495efdb62fac04007c0/68747470733a2f2f63646e2e73766172756e2e6465762f67682f616374696f6e732e706e67",
+            attachments: [{author_name: "hamcall.dev", title: $title, title_link: $url, text: $text}]
+          }')
+          curl -X POST --data-urlencode "payload=$PAYLOAD" "$DISCORD_WEBHOOK"
