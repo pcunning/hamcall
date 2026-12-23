@@ -7,6 +7,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,9 +64,37 @@ func downloadWeeklyContext(wg *sync.WaitGroup) {
 	if err != nil {
 		log.Fatalf("Error downloading weekly ULS license data: %v", err)
 	}
-	if _, err := downloader.Unzip("l_amat_weekly.zip", weeklyDir); err != nil {
+	if _, err := extract("l_amat_weekly.zip", weeklyDir, licenseFiles...); err != nil {
 		log.Fatalf("Error unzipping weekly ULS license data: %v", err)
 	}
+}
+
+// Files the complete archives must have. Processing treats a missing one as empty.
+var (
+	licenseFiles     = []string{"AM.dat", "EN.dat", "HD.dat", "HS.dat"}
+	applicationFiles = []string{"EN.dat", "HS.dat"}
+)
+
+// extract unzips an archive and checks that the required files in it have content.
+func extract(src, dest string, required ...string) ([]string, error) {
+	files, err := downloader.Unzip(src, dest)
+	if err != nil {
+		return files, err
+	}
+	for _, name := range required {
+		path := filepath.Join(dest, name)
+		if !slices.Contains(files, path) {
+			return files, fmt.Errorf("%s has no %s", src, name)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return files, err
+		}
+		if info.Size() == 0 {
+			return files, fmt.Errorf("%s in %s is empty", name, src)
+		}
+	}
+	return files, nil
 }
 
 func DownloadLicenses(wg *sync.WaitGroup) error {
@@ -77,9 +107,9 @@ func DownloadLicenses(wg *sync.WaitGroup) error {
 		log.Fatalf("Error downloading ULS license data: %v", err)
 	}
 
-	files, err := downloader.Unzip("l_amat.zip", "l_amat")
+	files, err := extract("l_amat.zip", "l_amat", licenseFiles...)
 	if err != nil {
-		return err
+		log.Fatalf("Error unzipping ULS license data: %v", err)
 	}
 
 	fmt.Println("Unzipped:\n" + strings.Join(files, "\n"))
@@ -97,9 +127,9 @@ func DownloadApplications(wg *sync.WaitGroup) error {
 		log.Fatalf("Error downloading ULS application data: %v", err)
 	}
 
-	files, err := downloader.Unzip("a_amat.zip", "a_amat")
+	files, err := extract("a_amat.zip", "a_amat", applicationFiles...)
 	if err != nil {
-		return err
+		log.Fatalf("Error unzipping ULS application data: %v", err)
 	}
 
 	fmt.Println("Unzipped:\n" + strings.Join(files, "\n"))
@@ -192,8 +222,7 @@ func DownloadDailyLicenses(wg *sync.WaitGroup) error {
 
 		files, err := downloader.Unzip(dailyFileName, extractDir)
 		if err != nil {
-			fmt.Printf("Failed to unzip daily license file for %s, skipping: %v\n", day, err)
-			continue
+			log.Fatalf("Error unzipping daily ULS license data for %s: %v", day, err)
 		}
 
 		fmt.Printf("Daily License files for %s unzipped:\n%s\n", day, strings.Join(files, "\n"))
@@ -257,8 +286,7 @@ func DownloadDailyApplications(wg *sync.WaitGroup) error {
 
 		files, err := downloader.Unzip(dailyFileName, extractDir)
 		if err != nil {
-			fmt.Printf("Failed to unzip daily application file for %s, skipping: %v\n", day, err)
-			continue
+			log.Fatalf("Error unzipping daily ULS application data for %s: %v", day, err)
 		}
 
 		fmt.Printf("Daily Application files for %s unzipped:\n%s\n", day, strings.Join(files, "\n"))
