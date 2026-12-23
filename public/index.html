@@ -151,14 +151,6 @@
                                 {{last_lotw}}
                             </dd>
                         </div>
-                        <div id="pastHolders" class="odd:bg-gray-50 even:bg-white px-4 py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
-                            <dt class="text-sm font-medium text-gray-500">
-                                Past Holders
-                            </dt>
-                            <dd class="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
-                                <ul role="list" class="space-y-1"></ul>
-                            </dd>
-                        </div>
                         <div id="pastCallsigns" class="odd:bg-gray-50 even:bg-white px-4 py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
                             <dt class="text-sm font-medium text-gray-500">
                                 Past Callsigns
@@ -229,6 +221,17 @@
                     </dl>
                 </div>
             </div>
+
+            <div id="pastHolders" class="hidden bg-white shadow overflow-hidden sm:rounded-lg">
+                <div class="px-4 py-5 sm:px-6">
+                    <h3 class="text-lg leading-6 font-medium text-gray-900">
+                        Past Holders
+                    </h3>
+                </div>
+                <div class="border-t border-gray-200 px-4 py-5 sm:px-6 text-sm text-gray-900">
+                    <ul role="list" class="space-y-1"></ul>
+                </div>
+            </div>
         </div>
     </body>
 
@@ -261,18 +264,19 @@
         return to ? `until ${to}` : "dates unknown";
     }
 
-    // Fills a history row, or removes it when there is nothing to show
+    // Fills a history section, or removes it when there is nothing to show
     function showHistory(selector, entries, label) {
-        const row = document.querySelector(selector);
+        const section = document.querySelector(selector);
         if (!entries || entries.length == 0) {
-            row.remove();
+            section.remove();
             return;
         }
         for (const entry of entries) {
             const item = document.createElement("li");
             item.textContent = `${entry[label] || "Unknown"} (${formatPeriod(entry)})`;
-            row.querySelector("ul").append(item);
+            section.querySelector("ul").append(item);
         }
+        section.classList.remove("hidden");
     }
 
     if (window.location.pathname != "/") {
