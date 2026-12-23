@@ -151,7 +151,23 @@
                                 {{last_lotw}}
                             </dd>
                         </div>
-                        <div class="bg-gray-50 px-4 py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
+                        <div id="pastHolders" class="odd:bg-gray-50 even:bg-white px-4 py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
+                            <dt class="text-sm font-medium text-gray-500">
+                                Past Holders
+                            </dt>
+                            <dd class="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
+                                <ul role="list" class="space-y-1"></ul>
+                            </dd>
+                        </div>
+                        <div id="pastCallsigns" class="odd:bg-gray-50 even:bg-white px-4 py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
+                            <dt class="text-sm font-medium text-gray-500">
+                                Past Callsigns
+                            </dt>
+                            <dd class="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
+                                <ul role="list" class="space-y-1"></ul>
+                            </dd>
+                        </div>
+                        <div class="odd:bg-gray-50 even:bg-white px-4 py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
                             <dt class="text-sm font-medium text-gray-500">
                                 Links
                             </dt>
@@ -232,6 +248,33 @@
 
     const callinfo = document.querySelector("#callinfo");
 
+    function formatPeriod({ from, from_approximate, to }) {
+        if (from && from_approximate) {
+            from += " or earlier";
+        }
+        if (from && to) {
+            return `${from} – ${to}`;
+        }
+        if (from) {
+            return `from ${from}`;
+        }
+        return to ? `until ${to}` : "dates unknown";
+    }
+
+    // Fills a history row, or removes it when there is nothing to show
+    function showHistory(selector, entries, label) {
+        const row = document.querySelector(selector);
+        if (!entries || entries.length == 0) {
+            row.remove();
+            return;
+        }
+        for (const entry of entries) {
+            const item = document.createElement("li");
+            item.textContent = `${entry[label] || "Unknown"} (${formatPeriod(entry)})`;
+            row.querySelector("ul").append(item);
+        }
+    }
+
     if (window.location.pathname != "/") {
         const callsign = window.location.pathname.substring(1);
         const fetchCall = call => fetch("https://hamcall.dev/" + call + ".json").then(response => response.json());
@@ -286,6 +329,9 @@
                     for(const label in labels) {
                         callinfo.innerHTML = callinfo.innerHTML.replaceAll(`{{${labels[label]}}}`, '');
                     }
+                    // After the replacements above, which would discard these elements
+                    showHistory("#pastHolders", data.past_holders, "name");
+                    showHistory("#pastCallsigns", data.past_callsigns, "callsign");
                     callinfo.classList.remove("hidden");
                 }
             });
