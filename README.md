@@ -45,6 +45,18 @@ Since the hangup is moving the files to the CDN the next step was to write them 
 - RadioID https://www.radioid.net/
 - Location https://haminfo.tetranz.com
 
+## Former callsigns
+
+When someone moves to a new callsign, such as a vanity call, the file for the old one gets a `current_callsign` field:
+
+```json
+{"callsign": "KO4JZT", "current_callsign": "WW0CJ", ...}
+```
+
+The rest of the file still describes the old license. The website shows the current callsign's data instead.
+
+The field is only set when the old callsign has no active license and its last holder has exactly one active callsign of the same type (individual, club, etc.). Expired calls without a replacement, reassigned calls and holders with several active calls don't get one.
+
 ## Backup System
 
 The application includes a backup system for secondary data sources to ensure resilient processing even when external services are unavailable (such as during ARRL LOTW maintenance).

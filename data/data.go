@@ -21,6 +21,9 @@ type HamCall struct {
 	LicenseKey string    `json:"license_key,omitempty"`
 	DMRID      []int     `json:"dmr_id,omitempty"`
 	Location   *Location `json:"location,omitempty"`
+
+	// CurrentCallsign is set only on former calls, to the call that replaced them.
+	CurrentCallsign string `json:"current_callsign,omitempty"`
 }
 
 type Location struct {

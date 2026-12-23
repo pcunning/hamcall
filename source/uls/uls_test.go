@@ -37,7 +37,7 @@ AM|1234567892|KNTF000003||N0DEF|A||0|||||||||||`
 	os.Rename(testDir+"/AM.dat", "l_amat/AM.dat")
 
 	calls := make(map[string]data.HamCall)
-	ProcessAM(&calls)
+	ProcessAM(&calls, licenseSet{})
 
 	// Test that callsigns were processed
 	if len(calls) != 3 {
@@ -86,7 +86,7 @@ EN|1234567891|KNTF000002||KC5ABC|L||Jane|A|B|Doe|||||456 Oak Ave|Somewhere|CA|54
 	os.Rename(testDir+"/EN.dat", "l_amat/EN.dat")
 
 	calls := make(map[string]data.HamCall)
-	ProcessEN(&calls)
+	ProcessEN(&calls, licenseSet{})
 
 	// Test that callsigns were processed
 	if len(calls) != 2 {
@@ -142,7 +142,7 @@ HD|1234567891|KNTF000002||KC5ABC|A|HA|01/01/2020|01/01/2030` + emptyFields + `|0
 	os.Rename(testDir+"/HD.dat", "l_amat/HD.dat")
 
 	calls := make(map[string]data.HamCall)
-	ProcessHD(&calls)
+	ProcessHD(&calls, licenseSet{})
 
 	// Test that callsigns were processed
 	if len(calls) != 2 {
@@ -208,9 +208,9 @@ func TestProcessIntegration(t *testing.T) {
 	calls := make(map[string]data.HamCall)
 	
 	// Process all three data types
-	ProcessAM(&calls)
-	ProcessEN(&calls)
-	ProcessHD(&calls)
+	ProcessAM(&calls, licenseSet{})
+	ProcessEN(&calls, licenseSet{})
+	ProcessHD(&calls, licenseSet{})
 
 	// Test that the single callsign has data from all sources
 	if len(calls) != 1 {

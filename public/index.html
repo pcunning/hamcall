@@ -71,6 +71,8 @@
                 </div>
             </div>
 
+            <div id="formerNotice" class="hidden bg-yellow-100 shadow sm:rounded-lg px-4 py-4 sm:px-6 text-sm text-gray-900"></div>
+
             <div id="callinfo" class="hidden bg-white shadow overflow-hidden sm:rounded-lg">
                 <div class="px-4 py-5 sm:px-6">
                     <h3 class="text-lg leading-6 font-medium text-gray-900">
@@ -232,8 +234,22 @@
 
     if (window.location.pathname != "/") {
         const callsign = window.location.pathname.substring(1);
-        fetch("https://hamcall.dev/" + callsign + ".json")
-            .then(response => response.json())
+        const fetchCall = call => fetch("https://hamcall.dev/" + call + ".json").then(response => response.json());
+        fetchCall(callsign)
+            .then(data => {
+                if (!data.current_callsign) {
+                    return data;
+                }
+                // Show the holder's current call instead, or the old record if that fails
+                return fetchCall(data.current_callsign)
+                    .then(current => {
+                        const notice = document.querySelector("#formerNotice");
+                        notice.textContent = `${data.callsign} is a former callsign. Showing the holder's current callsign, ${current.callsign}.`;
+                        notice.classList.remove("hidden");
+                        return current;
+                    })
+                    .catch(() => data);
+            })
             .then(data => {
                 console.log(data)
                 if (data.callsign) {
