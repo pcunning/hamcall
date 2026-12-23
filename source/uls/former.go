@@ -50,7 +50,7 @@ func (s licenseSet) formerCalls() map[string]string {
 		if call == "" || l.active || l.owner == "" {
 			continue
 		}
-		if c := current[l.owner]; c != "" {
+		if c := current[l.owner]; c != "" && l.sameHolder(s.byID[s.published[c]]) {
 			former[call] = c
 		}
 	}
